@@ -10,5 +10,7 @@ struct GPUInfo {
   std::string deviceID;
 };
 
-GPUInfo parseGPUInfo();
+GPUInfo parseGPUInfo();                 // queries the system (slow: runs system_profiler)
+const GPUInfo& cachedGPUInfo();         // queries once, then reuses the result
+std::string getGPUName();               // convenience: cachedGPUInfo().name
 void viewGPUStatus();

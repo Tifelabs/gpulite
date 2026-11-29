@@ -1,7 +1,9 @@
 #include "banner.hpp"
 #include "color.hpp"
 #include "terminal.hpp"
+#include "../utils/version.hpp"
 #include <iostream>
+#include <string>
 
 void printBanner() {
   Term::clearScreen();
@@ -13,10 +15,18 @@ void printBanner() {
   std::cout << "  ██║   ██║██╔═══╝ ██║   ██║██║     ██║   ██║   ██╔══╝  \n";
   std::cout << "  ╚██████╔╝██║     ╚██████╔╝███████╗██║   ██║   ███████╗\n";
   std::cout << "   ╚═════╝ ╚═╝      ╚═════╝ ╚══════╝╚═╝   ╚═╝   ╚══════╝\n";
-  std::cout << Color::RED <<"\t\t\t\t\t AUTHOR ::::: TIFELABS";
-  std::cout << Color::RESET << Color::DIM;
-  Term::printCentered("\n\tLightweight GPU Monitor & Benchmark Tool", 60);
-  Term::printCentered("v0.1.0 — macOS | gpulite.com", 60);
+  std::cout << Color::RESET;
+
+  // Right-align the author tag under the logo (no tabs: tab stops differ per terminal).
+  const std::string author = "AUTHOR ::::: TIFELABS";
+  const int artWidth = 58;
+  int pad = artWidth - (int)Term::visibleWidth(author);
+  std::cout << std::string(pad > 0 ? pad : 0, ' ')
+            << Color::RED << author << Color::RESET << "\n";
+
+  std::cout << Color::DIM;
+  Term::printCentered("Lightweight GPU Monitor & Benchmark Tool", 60);
+  Term::printCentered("v" GPULITE_VERSION " — macOS | gpulite.com", 60);
   std::cout << Color::RESET << "\n";
   Term::printLine('-', 60);
 }
@@ -31,4 +41,5 @@ void printMenu() {
   std::cout << "\n";
   Term::printLine('-', 60);
   std::cout << Color::BOLD << "\n  ❯ " << Color::RESET;
+  std::cout.flush();
 }

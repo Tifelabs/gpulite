@@ -1,86 +1,111 @@
 #include "exporter.hpp"
+#include "version.hpp"
 #include "../ui/color.hpp"
-#include <iostream>
-#include <fstream>
-#include <sstream>
-#include <iomanip>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
 #include <ctime>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <sys/stat.h>
 
-// ── HELPERS ──
-static std::string currentTimestamp() {
+namespace {
+
+std::string timestamp(const char* fmt) {
   std::time_t now = std::time(nullptr);
+  std::tm tmv;
+  localtime_r(&now, &tmv);
   char buf[32];
-  std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", std::localtime(&now));
-  return std::string(buf);
+  std::strftime(buf, sizeof(buf), fmt, &tmv);
+  return buf;
 }
 
-static std::string filenameTimestamp() {
-  std::time_t now = std::time(nullptr);
-  char buf[32];
-  std::strftime(buf, sizeof(buf), "%Y%m%d_%H%M%S", std::localtime(&now));
-  return std::string(buf);
+// JSON string escaping (quotes, backslashes, control characters).
+std::string jsonEscape(const std::string& s) {
+  std::string out;
+  for (unsigned char c : s) {
+    switch (c) {
+      case '"':  out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n";  break;
+      case '\r': out += "\\r";  break;
+      case '\t': out += "\\t";  break;
+      default:
+        if (c < 0x20) { char b[8]; std::snprintf(b, sizeof(b), "\\u%04x", c); out += b; }
+        else out += (char)c;
+    }
+  }
+  return out;
 }
 
-static bool writeJSON(const ExportData& d, const std::string& path) {
+// RFC 4180: quote a field if it contains a comma, quote or newline.
+std::string csvField(const std::string& s) {
+  if (s.find_first_of(",\"\r\n") == std::string::npos) return s;
+  std::string out = "\"";
+  for (char c : s) { if (c == '"') out += '"'; out += c; }
+  return out + "\"";
+}
+
+std::string num(float v, int prec) {
+  char b[32];
+  std::snprintf(b, sizeof(b), "%.*f", prec, v);   // locale-independent enough for '.'
+  return b;
+}
+
+bool fileIsEmptyOrMissing(const std::string& path) {
+  struct stat st;
+  return stat(path.c_str(), &st) != 0 || st.st_size == 0;
+}
+
+bool writeJSON(const ExportData& d, const std::string& ts, const std::string& path) {
   std::ofstream f(path);
-  if (!f.is_open()) return false;
-
-  f << "{\n";
-  f << "  \"tool\": \"gpulite\",\n";
-  f << "  \"version\": \"0.1.0\",\n";
-  f << "  \"timestamp\": \"" << d.timestamp << "\",\n";
-  f << "  \"gpu\": \"" << d.gpuName << "\",\n";
-  f << "  \"benchmark\": {\n";
-  f << "    \"compute_gflops\": " << std::fixed << std::setprecision(2) << d.gflops << ",\n";
-  f << "    \"bandwidth_gbs\": " << std::fixed << std::setprecision(2) << d.bandwidth_gb << ",\n";
-  f << "    \"score\": " << std::fixed << std::setprecision(1) << d.score << ",\n";
-  f << "    \"tier\": \"" << d.tier << "\"\n";
-  f << "  }\n";
-  f << "}\n";
-
+  if (!f) return false;
+  f << "{\n"
+    << "  \"tool\": \"gpulite\",\n"
+    << "  \"version\": \"" GPULITE_VERSION "\",\n"
+    << "  \"timestamp\": \"" << ts << "\",\n"
+    << "  \"gpu\": \"" << jsonEscape(d.gpuName) << "\",\n"
+    << "  \"benchmark\": {\n"
+    << "    \"compute_gflops\": " << num(d.gflops, 2) << ",\n"
+    << "    \"bandwidth_gbs\": "  << num(d.bandwidth_gb, 2) << ",\n"
+    << "    \"score\": "          << num(d.score, 1) << ",\n"
+    << "    \"tier\": \""         << jsonEscape(d.tier) << "\"\n"
+    << "  }\n"
+    << "}\n";
+  f.flush();
   return f.good();
 }
 
-static bool writeCSV(const ExportData& d, const std::string& path) {
-  std::ifstream check(path);
-  bool exists = check.good();
-  check.close();
-
+bool writeCSV(const ExportData& d, const std::string& ts, const std::string& path) {
+  const bool needHeader = fileIsEmptyOrMissing(path);
   std::ofstream f(path, std::ios::app);
-  if (!f.is_open()) return false;
-
-  // Write header only if file is new
-  if (!exists)
+  if (!f) return false;
+  if (needHeader)
     f << "timestamp,gpu,compute_gflops,bandwidth_gbs,score,tier\n";
-
-  f << d.timestamp << ","
-    << d.gpuName   << ","
-    << std::fixed  << std::setprecision(2) << d.gflops << ","
-    << std::fixed  << std::setprecision(2) << d.bandwidth_gb << ","
-    << std::fixed  << std::setprecision(1) << d.score << ","
-    << d.tier      << "\n";
-
+  f << ts << ',' << csvField(d.gpuName) << ','
+    << num(d.gflops, 2) << ',' << num(d.bandwidth_gb, 2) << ','
+    << num(d.score, 1) << ',' << csvField(d.tier) << '\n';
+  f.flush();
   return f.good();
 }
 
-// ── MAIN EXPORT FUNCTION ──
+void report(bool ok, const char* kind, const std::string& path, const char* note) {
+  std::cout << "  " << (ok ? Color::GREEN : Color::RED) << (ok ? "✔" : "✘")
+            << Color::RESET << "  " << kind << " → " << path;
+  if (ok && note) std::cout << Color::DIM << " " << note << Color::RESET;
+  if (!ok)        std::cout << Color::DIM << " (" << std::strerror(errno) << ")" << Color::RESET;
+  std::cout << "\n";
+}
+
+} // namespace
+
 void exportResults(const ExportData& data) {
-  std::string ts       = filenameTimestamp();
-  std::string jsonPath = "gpulite_" + ts + ".json";
-  std::string csvPath  = "gpulite_results.csv";  // CSV appends, so one file
+  const std::string iso      = timestamp("%Y-%m-%dT%H:%M:%S");
+  const std::string jsonPath = "gpulite_" + timestamp("%Y%m%d_%H%M%S") + ".json";
+  const std::string csvPath  = "gpulite_results.csv";
 
   std::cout << "\n";
-
-  // JSON
-  bool jsonOk = writeJSON(data, jsonPath);
-  std::cout << "  " << (jsonOk ? Color::GREEN : Color::RED)
-            << (jsonOk ? "✔" : "✘") << Color::RESET
-            << "  JSON  → " << jsonPath << "\n";
-
-  // CSV
-  bool csvOk = writeCSV(data, csvPath);
-  std::cout << "  " << (csvOk ? Color::GREEN : Color::RED)
-            << (csvOk ? "✔" : "✘") << Color::RESET
-            << "  CSV   → " << csvPath
-            << Color::DIM << " (appended)" << Color::RESET << "\n";
+  errno = 0; report(writeJSON(data, iso, jsonPath), "JSON ", jsonPath, nullptr);
+  errno = 0; report(writeCSV (data, iso, csvPath),  "CSV  ", csvPath,  "(appended)");
 }

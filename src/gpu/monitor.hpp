@@ -1,8 +1,4 @@
 #pragma once
-#include <string>
-#include <csignal>
 
-extern volatile sig_atomic_t liveRunning;
-void handleSigInt(int);
-void printProgressBar(const std::string& label, float pct, int width = 30);
+// Full-screen live dashboard. Returns when the user presses Ctrl+C.
 void liveMonitor();

@@ -1,0 +1,49 @@
+Fix monitor, process list, benchmark, export and build bugs
+
+Live monitor
+- Update bars in place with relative cursor moves instead of a hard-coded
+  row, so they stay aligned with their labels at any banner height
+- Format percentages with snprintf; sticky std::left was left-justifying them
+- Report real GPU utilisation (IOAccelerator) instead of CPU load as "GPU Load"
+- Use the real page size and total RAM (was 4 KB pages, 16 GB assumed)
+- Read CPU ticks via host_statistics instead of spawning `top`
+- Make Ctrl+C responsive by sleeping in short slices
+- Add sysstats.{hpp,cpp} for the counters above
+
+Process list
+- Walk IOAccelerator client entries and parse IOUserClientCreator; the old
+  IOUserClientCreatorPID property doesn't exist, so the list was empty
+- Convert mach time to seconds with the timebase (CPU time was ~42x off)
+- Keep processes whose stats are denied (e.g. WindowServer), shown as "-"
+- Release CF objects on every path; remove dead keyword matching
+
+Benchmark
+- Time dispatches with GPU timestamps, check command buffer status, and
+  report failures instead of returning zeros as "supported"
+- Use float4 copies for the bandwidth test and a 2-D threadgroup for matmul
+- Take matrix/buffer sizes from the result so labels can't drift
+- Fix misaligned result columns; reuse the cached GPU name
+
+Export
+- Escape JSON strings and quote CSV fields
+- Write the CSV header when the file is empty, not only when missing
+- Export a clean tier id ("ELITE") and report why a write failed
+- Generate the timestamp in one place; drop unused helpers
+
+Input and UI
+- Read menu input with getline: no leftover characters, Ctrl+D exits cleanly
+- Add Term::readLine/waitForEnter; remove fragile cin.ignore()/get() pairs
+- Count UTF-8 columns when centering text; use the real terminal width
+- Replace tab-based author alignment; drop redundant screen clears
+- Parse system_profiler by whole "key:" lines; show unified memory on
+  Apple Silicon instead of "N/A"
+- Add version.hpp as the single version source
+
+Build and repo
+- Makefile: auto-discover sources (exporter.cpp was missing from the link),
+  add -MMD -MP header dependency tracking and CoreFoundation
+- CMake: enable -fobjc-arc for .mm files (benchmark leaked ~540 MB per run),
+  use CONFIGURE_DEPENDS, fail early on non-macOS
+- Add iokit_compat.hpp for the kIOMasterPortDefault/kIOMainPortDefault rename
+- Stop tracking the compiled gpulite binary; extend .gitignore
+- Remove unused shaders.metal (shaders live inline in metal_bench.mm)

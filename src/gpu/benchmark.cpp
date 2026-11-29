@@ -1,114 +1,106 @@
 #include "benchmark.hpp"
 #include "metal_bench.hpp"
+#include "gpu_info.hpp"
 #include "../ui/color.hpp"
 #include "../ui/terminal.hpp"
 #include "../ui/banner.hpp"
 #include "../utils/exporter.hpp"
-#include "../utils/shell.hpp"
-#include <iostream>
+#include <cstdio>
 #include <iomanip>
+#include <iostream>
 #include <string>
-#include <ctime>
 
-static std::string getGPUName() {
-  std::string raw = execCommand("system_profiler SPDisplaysDataType 2>/dev/null");
-  size_t pos = raw.find("Chipset Model");
-  if (pos == std::string::npos) return "Unknown GPU";
-  pos = raw.find(":", pos) + 1;
-  size_t end = raw.find("\n", pos);
-  std::string val = raw.substr(pos, end - pos);
-  size_t s = val.find_first_not_of(" \t");
-  size_t e = val.find_last_not_of(" \t\r");
-  return (s == std::string::npos) ? "Unknown GPU" : val.substr(s, e - s + 1);
+namespace {
+
+struct Tier {
+  const char* id;        // short name used in exports
+  const char* display;   // shown on screen
+};
+
+Tier tierFor(float score) {
+  if (score > 3000) return {"ELITE",     "ELITE     (M4 Pro / M5 class)"};
+  if (score > 2000) return {"HIGH END",  "HIGH END  (M3 Pro / M4 base)"};
+  if (score > 1000) return {"MID RANGE", "MID RANGE (M2 Pro / M3 base)"};
+  if (score > 400)  return {"BASE",      "BASE      (M1 / M2 base)"};
+  return                   {"ENTRY",     "ENTRY     (older hardware)"};
 }
 
-static std::string currentTimestamp() {
-  std::time_t now = std::time(nullptr);
-  char buf[32];
-  std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", std::localtime(&now));
-  return std::string(buf);
+constexpr int kLabelCol = 32;   // wide enough for the longest label, so values line up
+
+void printResultRow(const std::string& label, const char* value, const char* unit) {
+  std::cout << "  " << Color::CYAN << "▶ " << Color::RESET
+            << std::left << std::setw(kLabelCol) << label
+            << Color::GREEN << Color::BOLD << value << " " << unit << Color::RESET << "\n";
 }
+
+std::string fmt(float v, int prec) {
+  char b[32];
+  std::snprintf(b, sizeof(b), "%.*f", prec, v);
+  return b;
+}
+
+} // namespace
 
 void gpuBenchmark() {
-  Term::clearScreen();
   printBanner();
   std::cout << Color::BOLD << Color::YELLOW << "  ● GPU BENCHMARK\n" << Color::RESET;
   Term::printLine('-', 60);
   std::cout << "\n  " << Color::YELLOW
             << "Running Metal benchmark — please wait...\n\n" << Color::RESET;
-
-  // ── COMPUTE ──
-  std::cout << "  " << Color::CYAN << "▶ " << Color::RESET
-            << std::left << std::setw(26) << "Matrix Multiply (1024x1024)";
   std::cout.flush();
 
   MetalBenchResult res = runMetalBenchmark();
 
   if (!res.supported) {
-    std::cout << Color::RED << "Metal not available.\n" << Color::RESET;
-    std::cin.ignore(); std::cin.get();
+    std::cout << "  " << Color::RED << "Benchmark failed: "
+              << (res.error.empty() ? "Metal not available" : res.error)
+              << Color::RESET << "\n\n";
+    Term::printLine('-', 60);
+    Term::waitForEnter();
     return;
   }
 
-  std::cout << Color::GREEN << Color::BOLD
-            << std::fixed << std::setprecision(2)
-            << res.gflops << " GFLOPS" << Color::RESET << "\n";
+  const std::string matLabel = "Matrix Multiply (" + std::to_string(res.matrixDim) + "x" +
+                               std::to_string(res.matrixDim) + ")";
+  const std::string memLabel = "Memory Bandwidth (" + std::to_string(res.bufferMB) + "MB)";
+  printResultRow(matLabel, fmt(res.gflops, 2).c_str(),       "GFLOPS");
+  printResultRow(memLabel, fmt(res.bandwidth_gb, 2).c_str(), "GB/s");
 
-  // ── BANDWIDTH ──
-  std::cout << "  " << Color::CYAN << "▶ " << Color::RESET
-            << std::left << std::setw(26) << "Memory Bandwidth (256MB)";
-  std::cout << Color::GREEN << Color::BOLD
-            << std::fixed << std::setprecision(2)
-            << res.bandwidth_gb << " GB/s" << Color::RESET << "\n";
-
-  // ── SCORE & TIER ──
-  float score = (res.gflops * 0.6f) + (res.bandwidth_gb * 0.4f);
-
-  std::string tier = score > 3000 ? "ELITE     (M4 Pro / M5 class)"  :
-                     score > 2000 ? "HIGH END  (M3 Pro / M4 base)"   :
-                     score > 1000 ? "MID RANGE (M2 Pro / M3 base)"   :
-                     score > 400  ? "BASE      (M1 / M2 base)"        :
-                                    "ENTRY     (older hardware)";
+  const float score = res.gflops * 0.6f + res.bandwidth_gb * 0.4f;
+  const Tier  tier  = tierFor(score);
 
   std::cout << "\n";
   Term::printLine('-', 60);
   std::cout << "\n  " << Color::BOLD << Color::MAGENTA
-            << "  COMPUTE:    " << std::fixed << std::setprecision(2)
-            << res.gflops      << " GFLOPS\n" << Color::RESET;
+            << "  COMPUTE:    " << fmt(res.gflops, 2) << " GFLOPS\n" << Color::RESET;
   std::cout << "  " << Color::BOLD << Color::CYAN
-            << "  BANDWIDTH:  " << std::fixed << std::setprecision(2)
-            << res.bandwidth_gb << " GB/s\n"  << Color::RESET;
+            << "  BANDWIDTH:  " << fmt(res.bandwidth_gb, 2) << " GB/s\n" << Color::RESET;
   std::cout << "  " << Color::BOLD << Color::GREEN
-            << "  SCORE:      " << std::fixed << std::setprecision(1)
-            << score           << "\n"        << Color::RESET;
-  std::cout << "  " << Color::DIM  << "  TIER:  " << Color::RESET
-            << Color::BOLD << tier << Color::RESET << "\n\n";
-
+            << "  SCORE:      " << fmt(score, 1) << "\n" << Color::RESET;
+  std::cout << "  " << Color::DIM << "  TIER:  " << Color::RESET
+            << Color::BOLD << tier.display << Color::RESET << "\n\n";
   Term::printLine('-', 60);
 
-  // ── EXPORT PROMPT ──
+  // ── Export prompt ──
   std::cout << "\n  Export results? "
             << Color::GREEN  << "[J]" << Color::RESET << " JSON+CSV  "
             << Color::YELLOW << "[S]" << Color::RESET << " Skip\n\n"
             << Color::BOLD   << "  ❯ " << Color::RESET;
+  std::cout.flush();
 
-  char choice;
-  std::cin >> choice;
-
-  if (choice == 'J' || choice == 'j') {
+  std::string answer;
+  Term::readLine(answer);
+  if (!answer.empty() && (answer[0] == 'J' || answer[0] == 'j')) {
     ExportData data;
     data.gflops       = res.gflops;
     data.bandwidth_gb = res.bandwidth_gb;
     data.score        = score;
-    data.tier         = tier;
-    data.timestamp    = currentTimestamp();
+    data.tier         = tier.id;
     data.gpuName      = getGPUName();
     exportResults(data);
   }
 
   std::cout << "\n";
   Term::printLine('-', 60);
-  std::cout << Color::DIM << "  Press ENTER to return...\n" << Color::RESET;
-  std::cin.ignore();
-  std::cin.get();
+  Term::waitForEnter();
 }

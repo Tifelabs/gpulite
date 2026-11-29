@@ -1,76 +1,152 @@
 #include "monitor.hpp"
-#include "../utils/shell.hpp"
+#include "sysstats.hpp"
 #include "../ui/color.hpp"
 #include "../ui/terminal.hpp"
 #include "../ui/banner.hpp"
-#include <iostream>
-#include <iomanip>
-#include <string>
-#include <thread>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <ctime>
+#include <iostream>
+#include <string>
+#include <thread>
 
-volatile sig_atomic_t liveRunning = 1;
-void handleSigInt(int) { liveRunning = 0; }
+namespace {
 
-void printProgressBar(const std::string& label, float pct, int width) {
-  int filled = (int)(pct / 100.0f * width);
-  std::cout << "  " << Color::CYAN << std::left << std::setw(18) << label
-            << Color::RESET << " [";
+volatile sig_atomic_t g_running = 1;
+void onSigInt(int) { g_running = 0; }
 
-  const char* barColor = pct > 80 ? Color::RED :
-                         pct > 50 ? Color::YELLOW : Color::GREEN;
+constexpr int kBarWidth   = 30;
+constexpr int kLabelWidth = 18;
+constexpr int kBarCol     = 2 + kLabelWidth + 1 + 1;  // indent + label + gap, 1-based
+constexpr int kNumBars    = 4;
 
-  std::cout << barColor;
-  for (int i = 0; i < width; i++)
-    std::cout << (i < filled ? "█" : "░");
-  std::cout << Color::RESET << "] "
-            << Color::BOLD << std::setw(5) << std::fixed
-            << std::setprecision(1) << pct << "%"
-            << Color::RESET << "\n";
+// Rows between the first bar row and the cursor after the frame is drawn:
+//   kNumBars bar rows + blank row + separator row + "Updated" row.
+constexpr int kRowsBelowFirstBar = kNumBars + 3;
+
+std::string pad(const std::string& s, int width) {
+  std::size_t w = Term::visibleWidth(s);
+  return s + std::string(w < (std::size_t)width ? width - w : 0, ' ');
 }
 
+// "[████░░░░] 42.0%" — or an "n/a" placeholder of identical width, so a
+// redraw never leaves stray characters behind.
+std::string barText(float pct, bool available) {
+  std::string s = "[";
+  if (!available) {
+    s += Color::DIM;
+    for (int i = 0; i < kBarWidth; i++) s += "░";
+    s += Color::RESET;
+    s += "]   n/a ";
+    return s;
+  }
+  if (pct < 0)   pct = 0;
+  if (pct > 100) pct = 100;
+  int filled = (int)(pct / 100.0f * kBarWidth + 0.5f);
+  const char* color = pct > 80 ? Color::RED : pct > 50 ? Color::YELLOW : Color::GREEN;
+  s += color;
+  for (int i = 0; i < kBarWidth; i++) s += (i < filled ? "█" : "░");
+  s += Color::RESET;
+  char num[16];
+  std::snprintf(num, sizeof(num), "] %5.1f%%", pct);   // fixed width, right-aligned
+  s += Color::BOLD;
+  s += num;
+  s += Color::RESET;
+  return s;
+}
+
+std::string nowString() {
+  std::time_t t = std::time(nullptr);
+  std::tm tmv;
+  localtime_r(&t, &tmv);
+  char buf[32];
+  std::strftime(buf, sizeof(buf), "%a %b %d %H:%M:%S %Y", &tmv);
+  return buf;
+}
+
+// Sleep in short slices so Ctrl+C is honoured immediately.
+void interruptibleSleep(int ms) {
+  for (int waited = 0; waited < ms && g_running; waited += 50)
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+}
+
+float percentOf(uint32_t part, uint32_t total) {
+  return total ? 100.0f * (float)part / (float)total : 0.0f;
+}
+
+} // namespace
+
 void liveMonitor() {
-  signal(SIGINT, handleSigInt);
-  liveRunning = 1;
+  g_running = 1;
+  auto prevHandler = std::signal(SIGINT, onSigInt);
   Term::hideCursor();
 
-  while (liveRunning) {
-    Term::clearScreen();
-    printBanner();
-    std::cout << Color::BOLD << Color::CYAN
-              << "  ● LIVE MONITOR   " << Color::DIM
-              << "[Press Ctrl+C to exit]\n" << Color::RESET;
-    Term::printLine('-', 60);
+  // ── Static frame: drawn once, never cleared again ──
+  const char* labels[kNumBars] = {"GPU Load", "Memory Used", "CPU User", "CPU System"};
 
-    std::string cpuRaw = execCommand("top -l 1 -n 0 | grep 'CPU usage' 2>/dev/null");
-    float userPct = 0, sysPct = 0, idlePct = 100;
-    sscanf(cpuRaw.c_str(), " CPU usage: %f%% user, %f%% sys, %f%% idle",
-           &userPct, &sysPct, &idlePct);
-    float gpuPct = userPct + sysPct;
+  printBanner();
+  std::cout << Color::BOLD << Color::CYAN << "  ● LIVE MONITOR   " << Color::DIM
+            << "[Press Ctrl+C to exit]\n" << Color::RESET;
+  Term::printLine('-', 60);
+  std::cout << "\n";
+  for (int i = 0; i < kNumBars; i++)
+    std::cout << "  " << Color::CYAN << pad(labels[i], kLabelWidth) << Color::RESET << "\n";
+  std::cout << "\n";
+  Term::printLine('-', 60);
+  std::cout << Color::DIM << "  Updated: " << nowString() << Color::RESET << "\n";
+  std::cout.flush();
+  // Cursor now sits kRowsBelowFirstBar rows below the first bar row.
 
-    std::string memRaw = execCommand("vm_stat | grep 'Pages active' 2>/dev/null");
-    long activePages = 0;
-    sscanf(memRaw.c_str(), "Pages active: %ld.", &activePages);
-    float memUsedGB = (activePages * 4096.0f) / (1024.0f * 1024.0f * 1024.0f);
+  CpuTicks prev;
+  bool havePrev = readCpuTicks(prev);
+  int waitMs = 300;                       // first refresh is quick
 
-    std::cout << "\n";
-    printProgressBar("GPU Load",      gpuPct    > 100 ? 100 : gpuPct);
-    printProgressBar("Memory Active", memUsedGB > 16  ? 100 : memUsedGB / 16 * 100);
-    printProgressBar("CPU User",      userPct   > 100 ? 100 : userPct);
-    printProgressBar("CPU System",    sysPct    > 100 ? 100 : sysPct);
+  while (g_running) {
+    interruptibleSleep(waitMs);
+    waitMs = 1000;
+    if (!g_running) break;
 
-    std::cout << "\n";
-    Term::printLine('-', 60);
+    // ── Sample ──
+    float userPct = 0, sysPct = 0;
+    bool  cpuOk = false;
+    CpuTicks cur;
+    if (readCpuTicks(cur)) {
+      if (havePrev) {
+        uint32_t dU = cur.user - prev.user, dS = cur.system - prev.system,
+                 dI = cur.idle - prev.idle;                  // unsigned: wrap-safe
+        uint32_t total = dU + dS + dI;
+        if (total) { userPct = percentOf(dU, total); sysPct = percentOf(dS, total); cpuOk = true; }
+      }
+      prev = cur;
+      havePrev = true;
+    }
 
-    auto now = std::chrono::system_clock::now();
-    std::time_t t = std::chrono::system_clock::to_time_t(now);
-    std::cout << Color::DIM << "  Updated: " << std::ctime(&t) << Color::RESET;
+    MemStats mem;
+    bool  memOk  = readMemory(mem) && mem.totalBytes > 0;
+    float memPct = memOk ? 100.0f * (float)mem.usedBytes / (float)mem.totalBytes : 0.0f;
 
-    std::this_thread::sleep_for(std::chrono::seconds(2));
+    float gpu   = readGpuUtilization();
+    bool  gpuOk = gpu >= 0.0f;
+
+    // ── Redraw only the bars, using relative cursor moves ──
+    // (no absolute row numbers, so banner height / scrolling can't misalign us)
+    std::cout << "\033[" << kRowsBelowFirstBar << "A";        // up to the first bar row
+    const std::string bars[kNumBars] = {
+      barText(gpu,     gpuOk),
+      barText(memPct,  memOk),
+      barText(userPct, cpuOk),
+      barText(sysPct,  cpuOk),
+    };
+    for (int i = 0; i < kNumBars; i++)
+      std::cout << "\033[" << kBarCol << "G" << bars[i] << "\033[K\n";
+
+    std::cout << "\033[2B\r" << Color::DIM << "  Updated: " << nowString()
+              << Color::RESET << "\033[K\n";
+    std::cout.flush();
   }
 
   Term::showCursor();
-  signal(SIGINT, SIG_DFL);
+  std::cout << std::flush;
+  std::signal(SIGINT, prevHandler);
 }

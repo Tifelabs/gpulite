@@ -2,7 +2,7 @@
 > Lightweight GPU monitor & benchmark tool for macOS — built in C++
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey)
 ![Language](https://img.shields.io/badge/language-C%2B%2B17-blue)
-![License](https://img.shields.io/badge/license-GNU-green)
+![License](https://img.shields.io/badge/license-MIT-green)
 ![Version](https://img.shields.io/badge/version-0.1.0-orange)
 
 ![gpulite](src/images/main.png)
@@ -10,36 +10,29 @@
 
 ## Features
 - **GPU Status** — Hardware overview: name, vendor, VRAM, Metal support, core count
-- **GPU Benchmark** — Stress test with scored phases and tier rating
-- **GPU Processes** — Active GPU-adjacent workloads with CPU/MEM usage
-- **Live Monitor** — Real-time updating stats with colored progress bars
+- **GPU Benchmark** — Metal compute (GFLOPS) and memory-bandwidth (GB/s) tests, with JSON/CSV export
+- **GPU Processes** — Processes that actually hold a GPU connection (read from IOKit), with memory and CPU time
+- **Live Monitor** — Real GPU utilisation, CPU and memory bars that update in place every second
 
-## Building with CMake
+## Build
 
 ```bash
 git clone https://github.com/tifelabs/gpulite
 cd gpulite
-mkdir build && cd build
-cmake ..
 make
 ./gpulite
 ```
 
-#### OR
+`make rebuild` does a clean build. Or with CMake:
 
 ```bash
-git clone https://github.com/tifelabs/gpulite
-cd gpulite
 cmake -S . -B build && cmake --build build
-./gpulite
+./build/gpulite
 ```
 
-
-Or directly with g++:
-
-```bash
-g++ -std=c++17 -O2 -o gpulite main.cpp src/**/*.cpp && ./gpulite
-```
+> The Metal benchmark is Objective-C++ (`src/gpu/metal_bench.mm`) and the app links
+> Metal, IOKit, Foundation and CoreFoundation, so a plain
+> `g++ main.cpp src/**/*.cpp` will **not** build it — use `make` or CMake.
 
 ## wip
 > WIP — balancing this project alongside school
@@ -48,15 +41,15 @@ g++ -std=c++17 -O2 -o gpulite main.cpp src/**/*.cpp && ./gpulite
 - [x] GPU benchmark (scored phases)
 - [x] GPU process viewer
 - [x] Live real-time monitor
-- [ ] Metal compute benchmark (true GPU stress test)
-- [ ] Export results to JSON/CSV
+- [x] Metal compute benchmark (GFLOPS + GB/s)
+- [x] Export results to JSON/CSV
 - [ ] Linux support (NVML / ROCm)
 - [ ] Windows support
 
 ## Requirements
-- macOS 10.14+
-- C++17 compiler (Xcode CLT or Homebrew LLVM)
-- CMake 3.16+ (optional)
+- macOS 10.15+ (uses Metal GPU timestamps)
+- Xcode Command Line Tools (`xcode-select --install`)
+- CMake 3.16+ (optional, only for the CMake build)
 
 ## License
-GNU General Public License v3.0
+MIT — see [LICENSE](LICENSE).

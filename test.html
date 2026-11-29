@@ -27,7 +27,7 @@
   <h2>Install</h2>
   <pre>git clone https://github.com/tifelabs/gpulite
 cd gpulite
-g++ -std=c++17 -O2 -o gpulite main.cpp
+make
 ./gpulite</pre>
 
   <hr>
@@ -37,8 +37,8 @@ g++ -std=c++17 -O2 -o gpulite main.cpp
     <tr><th>Key</th><th>Command</th><th>Description</th></tr>
     <tr><td>[1]</td><td>GPU Status</td><td>Name, VRAM, Metal support, core count</td></tr>
     <tr><td>[2]</td><td>GPU Benchmark</td><td>Scored stress test with tier rating</td></tr>
-    <tr><td>[3]</td><td>GPU Processes</td><td>Active workloads — PID, CPU%, MEM%</td></tr>
-    <tr><td>[4]</td><td>Live Monitor</td><td>Real-time stats, refreshes every 2s</td></tr>
+    <tr><td>[3]</td><td>GPU Processes</td><td>Processes using the GPU — PID, memory, CPU time</td></tr>
+    <tr><td>[4]</td><td>Live Monitor</td><td>Real-time stats, refreshes every second</td></tr>
     <tr><td>[Q]</td><td>Quit</td><td>Exit gpulite</td></tr>
   </table>
 
@@ -46,18 +46,18 @@ g++ -std=c++17 -O2 -o gpulite main.cpp
 
   <h2> WIP Roadmap</h2>
   <ul>
-    <li>&#10003;GPU Status</li>
+    <li>&#10003; GPU Status</li>
     <li>&#10003; GPU Benchmark</li>
     <li>&#10003; GPU Process Viewer</li>
-    <li>Live Monitor</li>
-    <li>→ Metal compute benchmark</li>
-    <li>→ Export to JSON / CSV</li>
+    <li>&#10003; Live Monitor</li>
+    <li>&#10003; Metal compute benchmark</li>
+    <li>&#10003; Export to JSON / CSV</li>
     <li>· Linux support</li>
     <li>· Windows support</li>
   </ul>
 
   <hr>
-  <p>v0.1.0 · macOS · C++17 · GNU License · <a href="https://github.com/Tifelabs/gpulite">GitHub</a></p>
+  <p>v0.1.0 · macOS · C++17 · MIT License · <a href="https://github.com/Tifelabs/gpulite">GitHub</a></p>
 
 </body>
 </html>
